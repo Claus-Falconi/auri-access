@@ -1,0 +1,65 @@
+name: Выдать доступ
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: Номер телефона (идентификатор)
+        required: true
+      period:
+        description: На сколько
+        type: choice
+        options: [1 час, 3 часа, 24 часа, 7 дней, 30 дней, навсегда, закрыть, своё]
+      custom:
+        description: "Если выбрал своё: например 5 часов или 12 дней"
+      name:
+        description: Имя (необязательно)
+permissions:
+  contents: write
+jobs:
+  panel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: python
+        env:
+          ID: ${{ inputs.id }}
+          PERIOD: ${{ inputs.period }}
+          CUSTOM: ${{ inputs.custom }}
+          NAME: ${{ inputs.name }}
+        run: |
+          import os, re, subprocess
+          from datetime import datetime, timedelta, timezone
+          phone = os.environ["ID"].strip().lower()
+          if not re.fullmatch(r"[0-9a-f]{6,32}", phone):
+              raise SystemExit("Неверный номер телефона")
+          period = os.environ["PERIOD"]
+          if period == "своё":
+              period = os.environ["CUSTOM"].strip().lower()
+          if period == "навсегда":
+              value = period
+          elif period == "закрыть":
+              value = "0"
+          else:
+              m = re.fullmatch(r"(\d{1,4})\s*(минуты|минута|минут|мин|часов|часа|час|ч|дней|день|дня|дн)", period)
+              if not m:
+                  raise SystemExit("Не понял срок. Пример: 5 часов")
+              unit = {"м": "minutes", "ч": "hours", "д": "days"}[m[2][0]]
+              end = datetime.now(timezone(timedelta(hours=3))) + timedelta(**{unit: int(m[1])})
+              value = end.strftime("%Y-%m-%d %H:%M")
+          name = " ".join(os.environ["NAME"].split())
+          lines = open("list.txt", encoding="utf-8-sig").read().splitlines()
+          keep = []
+          for line in lines:
+              head, _, note = line.partition("#")
+              if head.split("=")[0].strip().lower() == phone:
+                  name = name or note.strip()
+              else:
+                  keep.append(line)
+          keep.append(f"{phone} = {value}" + (f"  # {name}" if name else ""))
+          open("list.txt", "w", encoding="utf-8").write("\n".join(keep) + "\n")
+          print(keep[-1])
+          git = ["git", "-c", "user.name=auri", "-c", "user.email=auri@users.noreply.github.com"]
+          subprocess.run(["git", "add", "list.txt"], check=True)
+          if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode:
+              subprocess.run(git + ["commit", "-m", "access"], check=True)
+              subprocess.run(git + ["push"], check=True)
